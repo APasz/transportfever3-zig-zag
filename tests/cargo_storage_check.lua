@@ -4,7 +4,10 @@ local function vector(x, y, z) return { x = x, y = y, z = z } end
 local constructionUtil = { addModels = noop, addModelsAndGroups = noop, makeFence = noop }
 -- Only geometry and emissions are stubbed; stock creation and aggregation run unchanged.
 local dependencies = {
-    ["/scripts/mat4.tl"] = { rotZYXTransl = noop, transl = noop, mul = noop },
+    ["/scripts/mat4.tl"] = {
+        rotZYXTransl = noop, transl = noop, mul = noop,
+        getTransl = function() return vector(0, 0, 0) end,
+    },
     ["/scripts/vec3.tl"] = { new = vector, degToRad = vector },
     ["/scripts/vec2.tl"] = { new = vector },
     ["/scripts/construction/constructionutil.lua"] = constructionUtil,
@@ -43,7 +46,7 @@ local storage = assert(loadfile("content/zigzag/cargo_storage.lua", "t", setmeta
 
 for _, profile in ipairs(storage.profiles) do
     for _, moduleCount in ipairs({ 1, 2 }) do
-        local params = { seed = 0, modules = {}, tagToCargoType = {} }
+        local params = { seed = 0, year = 2000, modules = {}, tagToCargoType = {} }
         local result = nativeWarehouse.updateFn({}, params)
         for moduleIndex = 1, moduleCount do
             local slotId = result.encodeSlotId({ x = (moduleIndex - 1) * 4, y = 3 }, "warehouse_large")

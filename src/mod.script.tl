@@ -68,23 +68,23 @@ local record TrackMenuCategory
     menu: string
 end
 
-local record ConstructionUpdateScript
+local record ResourceScriptRef
     fileName: string
     params: any
 end
 
-local function requireConstructionUpdateScript(
-    construction: DynamicTable
-): ConstructionUpdateScript
-    local updateScriptValue = construction.updateScript
-    if updateScriptValue == nil then
-        return logger.fail("construction update script was removed by another mod")
+local function requireScriptRef(value: any, context: string): ResourceScriptRef
+    if value == nil then
+        return logger.fail(context .. " was removed by another mod")
     end
-    local updateScript = updateScriptValue as DynamicTable
-    if type(updateScript.fileName) ~= "string" or updateScript.fileName == "" then
-        return logger.fail("construction update script has no valid file name")
+    if type(value) ~= "table" and type(value) ~= "userdata" then
+        return logger.fail(context .. " must be a script reference")
     end
-    return updateScript as ConstructionUpdateScript
+    local script = value as ResourceScriptRef
+    if type(script.fileName) ~= "string" or script.fileName == "" then
+        return logger.fail(context .. " has no valid file name")
+    end
+    return script
 end
 
 local function dynamicTable(value: any): DynamicTable | nil
@@ -152,13 +152,27 @@ local function requireCaptureParams<T>(
 end
 
 local function modParam(allModParams: AllModParams | nil, key: string, defaultIndex: integer): integer
-    if allModParams ~= nil then
-        local params = (allModParams as AllModParams)[getCurrentModId()]
-        if params ~= nil and params[key] ~= nil then
-            return params[key]
-        end
+    if allModParams == nil then
+        return defaultIndex
     end
-    return defaultIndex
+    if type(allModParams) ~= "table" then
+        return logger.fail("mod parameters must be a table")
+    end
+    local params = (allModParams as AllModParams)[getCurrentModId()]
+    if params == nil then
+        return defaultIndex
+    end
+    if type(params) ~= "table" then
+        return logger.fail("Zigzag mod parameters must be a table")
+    end
+    local index = params[key]
+    if index == nil then
+        return defaultIndex
+    end
+    if type(index) ~= "number" or index % 1 ~= 0 then
+        return logger.fail("invalid mod parameter " .. key .. ": expected an integer")
+    end
+    return index
 end
 
 local function costMode(allModParams: AllModParams | nil): ZigzagCostMode
@@ -263,12 +277,23 @@ local function requireModule(resourceName: string): ModuleDesc
     return api.res.moduleRep.get(moduleId)
 end
 
+local function moduleCostMetadata(module: ModuleDesc): ModuleCostMetadata | nil
+    if type(module.metadata) ~= "table" then
+        return nil
+    end
+    return module.metadata as ModuleCostMetadata
+end
+
 local function moduleCostRate(
     module: ModuleDesc,
     resourceName: string,
     constructionScale: number
 ): ZigzagCostRate
-    local metadata = module.metadata as ModuleCostMetadata
+    local metadataValue = moduleCostMetadata(module)
+    if metadataValue == nil then
+        return logger.fail(resourceName .. " has no valid cost metadata")
+    end
+    local metadata = metadataValue as ModuleCostMetadata
     -- Vanilla scales module prices in-place, but applies maintenance scaling later.
     return removeAppliedScales({
         construction = requireNonNegativeNumber(
@@ -287,7 +312,11 @@ local function optionalModuleCostRate(
     constructionScale: number,
     resourceName: string
 ): ZigzagCostRate | nil
-    local metadata = module.metadata as ModuleCostMetadata
+    local metadataValue = moduleCostMetadata(module)
+    if metadataValue == nil then
+        return nil
+    end
+    local metadata = metadataValue as ModuleCostMetadata
     local rate = optionalCostRate(metadata.price, metadata.maintenanceCost)
     if rate == nil then
         return nil
@@ -441,16 +470,12 @@ local function collectPlatformCostProfiles(
 end
 
 local function infrastructureScale(
-    baseConfig: BaseConfig | nil,
+    baseConfig: BaseConfig,
     key: string,
     context: string
 ): number
-    if baseConfig == nil then
-        return 1
-    end
-    local config = baseConfig as BaseConfig
     return requireNonNegativeNumber(
-        config.costs[key],
+        baseConfig.costs[key],
         context
     )
 end
@@ -701,7 +726,7 @@ local function configureTemplate(
         return
     end
     local template = api.res.metaConstructionRep.get(templateId)
-    local existingScript = template.createTemplateScript
+    local existingScript = requireScriptRef(template.createTemplateScript, "construction template script")
     local rootParams = existingScript.params
     local captureParams: ZigzagTemplateCaptureParams = requireCaptureParams(
         rootParams,
@@ -713,7 +738,7 @@ local function configureTemplate(
     captureParams.tracks = catalog.choices
     local scriptRef = api.type.ScriptRef.new()
     scriptRef.fileName = existingScript.fileName
-    scriptRef.params = rootParams
+    scriptRef.params = rootParams as table
     template.createTemplateScript = scriptRef
 
     local trackParams = trackSelection.makeParams(catalog.choices)
@@ -756,8 +781,8 @@ local function captureConstructionCosts(
         return logger.fail("missing construction " .. constructionName)
     end
     local construction = api.res.constructionRep.get(constructionId)
-    local existingUpdateScript = requireConstructionUpdateScript(
-        construction as DynamicTable
+    local existingUpdateScript = requireScriptRef(
+        construction.updateScript, "construction update script"
     )
     local rootParams = existingUpdateScript.params
     local params: CostCaptureParams = requireCaptureParams(
@@ -780,7 +805,7 @@ end
 
 local function configureConstruction(
     mode: ZigzagCostMode,
-    baseConfig: BaseConfig | nil,
+    baseConfig: BaseConfig,
     bayLayout: ZigzagStorageBayLayout
 )
     local constructionScale = infrastructureScale(
@@ -839,10 +864,9 @@ function data(): any
         postRunFn = function(
             _captureParams: table,
             _configDict: table,
-            allModParams: AllModParams | nil,
-            baseConfig: BaseConfig | nil
+            allModParams: AllModParams | nil
         )
-            configureConstruction(costMode(allModParams), baseConfig, storageLayout(allModParams))
+            configureConstruction(costMode(allModParams), api.res.getBaseConfig(), storageLayout(allModParams))
         end,
     }
 end

@@ -131,9 +131,11 @@ native and fallback stylesheet widths, layout spacing, existing GUI
 wrappers, and avoiding resource lookups during rendering. In-game checks should
 include dropdown clipping and controller input at different UI scales.
 
-The track tests cover hidden vanilla and modded templates, third rail, availability boundaries,
+The track tests cover three-argument post-run calls and numeric savegame versions across all cost
+modes, hidden vanilla and modded templates, third rail, availability boundaries,
 saved identity after catalogue reordering, wrapped scripts, zero-price fallbacks, cost scaling,
-rejected tram-only upgrades, and avoiding unused pricing reads.
+rejected tram-only upgrades, malformed mod settings and script references, missing module metadata,
+and avoiding unused pricing reads.
 In-game verification should include NEP³ before Zigzag, a save with existing Zigzag stations,
 new placements with several track variants, and catenary and track upgrades after reloading.
 
@@ -212,9 +214,10 @@ The GUI bootstrap fills missing cargo classes in copied Zigzag terminal-list sta
 the native title renderer to display universal cargo. This covers saved stations and mixed
 station groups without rebuilding them or changing other stations' state. Renderer wrappers
 are chained; unrelated registry entries release the discovery hook when it is still current.
-The native renderer check reproduces the missing-class crash, installs the fix through the
-game's bootstrap, and checks non-loading, passenger, combined and specialised titles alongside
-the UI plugins. It also checks mixed groups, colliding recipe names and argument identity.
+The native renderer check covers both the legacy missing-class failure and newer native handling,
+installs the fix through the game's bootstrap, and checks non-loading, passenger, combined and
+specialised titles alongside the UI plugins. It also checks mixed groups, colliding recipe names
+and argument identity.
 For in-game verification, check existing and newly placed stations, rename persistence after
 reloading, stopping lines on each terminal, and ordinary track selection.
 

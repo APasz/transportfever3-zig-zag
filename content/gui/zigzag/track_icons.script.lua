@@ -33,11 +33,11 @@ local function numericValue(numbers, index)
    if numbers == nil or #numbers == 0 then
       return index
    end
-   local value = numbers[index]
+   local value = (numbers)[index]
    if value == nil then
       return logger.fail("track selector has no value for row " .. tostring(index))
    end
-   if value < 1 or value % 1 ~= 0 then
+   if type(value) ~= "number" or value < 1 or value % 1 ~= 0 then
       return logger.fail("track selector has an invalid value for row " .. tostring(index))
    end
    return value

@@ -37,7 +37,6 @@ local record TerminalStopState
 end
 
 local record TerminalState
-    terminalIndex: integer
     terminalLineStops: TerminalStopState
 end
 
@@ -67,6 +66,23 @@ local function isZigzagStation(stationEntity: Engine.Entity): boolean
     return construction ~= nil and hasStationWindow(construction, SOURCE_CONSTRUCTION_NAME)
 end
 
+local function hasTerminalStateLayout(stations: {StationTerminalStates}): boolean
+    for _, station in ipairs(stations) do
+        if type(station) ~= "table"
+            or type(station[1]) ~= "number" or station[1] % 1 ~= 0
+            or type(station[2]) ~= "table"
+        then
+            return false
+        end
+        for _, terminal in ipairs(station[2]) do
+            if type(terminal) ~= "table" or type(terminal.terminalLineStops) ~= "table" then
+                return false
+            end
+        end
+    end
+    return true
+end
+
 local function configureTerminals(props: RecipeProps | nil): RecipeProps | nil
     -- Recipe names are not unique. Other mods may use this name with different parameters.
     if props == nil then
@@ -82,6 +98,9 @@ local function configureTerminals(props: RecipeProps | nil): RecipeProps | nil
     end
     local params = arguments[1] as TerminalsParams
     if type(params.stateParams) ~= "table" or type(params.stateParams.station2TerminalStates) ~= "table" then
+        return originalProps
+    end
+    if not hasTerminalStateLayout(params.stateParams.station2TerminalStates) then
         return originalProps
     end
     local stations: {StationTerminalStates} | nil = nil
@@ -108,7 +127,7 @@ local function configureTerminals(props: RecipeProps | nil): RecipeProps | nil
                     logger.warnOnce(
                         "terminal-title:missing-cargo-class",
                         "Station window terminal has no cargo class; using the universal-cargo title; station="
-                            .. tostring(station[1]) .. ", terminal=" .. tostring(terminal.terminalIndex)
+                            .. tostring(station[1]) .. ", terminal=" .. tostring(terminalIndex)
                     )
                 end
             end

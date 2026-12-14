@@ -73,18 +73,18 @@ local COST_MODES = {
 
 
 
-local function requireConstructionUpdateScript(
-   construction)
-
-   local updateScriptValue = construction.updateScript
-   if updateScriptValue == nil then
-      return logger.fail("construction update script was removed by another mod")
+local function requireScriptRef(value, context)
+   if value == nil then
+      return logger.fail(context .. " was removed by another mod")
    end
-   local updateScript = updateScriptValue
-   if type(updateScript.fileName) ~= "string" or updateScript.fileName == "" then
-      return logger.fail("construction update script has no valid file name")
+   if type(value) ~= "table" and type(value) ~= "userdata" then
+      return logger.fail(context .. " must be a script reference")
    end
-   return updateScript
+   local script = value
+   if type(script.fileName) ~= "string" or script.fileName == "" then
+      return logger.fail(context .. " has no valid file name")
+   end
+   return script
 end
 
 local function dynamicTable(value)
@@ -152,13 +152,27 @@ local function requireCaptureParams(
 end
 
 local function modParam(allModParams, key, defaultIndex)
-   if allModParams ~= nil then
-      local params = (allModParams)[getCurrentModId()]
-      if params ~= nil and params[key] ~= nil then
-         return params[key]
-      end
+   if allModParams == nil then
+      return defaultIndex
    end
-   return defaultIndex
+   if type(allModParams) ~= "table" then
+      return logger.fail("mod parameters must be a table")
+   end
+   local params = (allModParams)[getCurrentModId()]
+   if params == nil then
+      return defaultIndex
+   end
+   if type(params) ~= "table" then
+      return logger.fail("Zigzag mod parameters must be a table")
+   end
+   local index = params[key]
+   if index == nil then
+      return defaultIndex
+   end
+   if type(index) ~= "number" or index % 1 ~= 0 then
+      return logger.fail("invalid mod parameter " .. key .. ": expected an integer")
+   end
+   return index
 end
 
 local function costMode(allModParams)
@@ -263,12 +277,23 @@ local function requireModule(resourceName)
    return api.res.moduleRep.get(moduleId)
 end
 
+local function moduleCostMetadata(module)
+   if type(module.metadata) ~= "table" then
+      return nil
+   end
+   return module.metadata
+end
+
 local function moduleCostRate(
    module,
    resourceName,
    constructionScale)
 
-   local metadata = module.metadata
+   local metadataValue = moduleCostMetadata(module)
+   if metadataValue == nil then
+      return logger.fail(resourceName .. " has no valid cost metadata")
+   end
+   local metadata = metadataValue
 
    return removeAppliedScales({
       construction = requireNonNegativeNumber(
@@ -287,7 +312,11 @@ local function optionalModuleCostRate(
    constructionScale,
    resourceName)
 
-   local metadata = module.metadata
+   local metadataValue = moduleCostMetadata(module)
+   if metadataValue == nil then
+      return nil
+   end
+   local metadata = metadataValue
    local rate = optionalCostRate(metadata.price, metadata.maintenanceCost)
    if rate == nil then
       return nil
@@ -445,12 +474,8 @@ local function infrastructureScale(
    key,
    context)
 
-   if baseConfig == nil then
-      return 1
-   end
-   local config = baseConfig
    return requireNonNegativeNumber(
-   config.costs[key],
+   baseConfig.costs[key],
    context)
 
 end
@@ -701,7 +726,7 @@ local function configureTemplate(
       return
    end
    local template = api.res.metaConstructionRep.get(templateId)
-   local existingScript = template.createTemplateScript
+   local existingScript = requireScriptRef(template.createTemplateScript, "construction template script")
    local rootParams = existingScript.params
    local captureParams = requireCaptureParams(
    rootParams,
@@ -756,8 +781,8 @@ local function captureConstructionCosts(
       return logger.fail("missing construction " .. constructionName)
    end
    local construction = api.res.constructionRep.get(constructionId)
-   local existingUpdateScript = requireConstructionUpdateScript(
-   construction)
+   local existingUpdateScript = requireScriptRef(
+   construction.updateScript, "construction update script")
 
    local rootParams = existingUpdateScript.params
    local params = requireCaptureParams(
@@ -839,10 +864,9 @@ function data()
       postRunFn = function(
          _captureParams,
          _configDict,
-         allModParams,
-         baseConfig)
+         allModParams)
 
-         configureConstruction(costMode(allModParams), baseConfig, storageLayout(allModParams))
+         configureConstruction(costMode(allModParams), api.res.getBaseConfig(), storageLayout(allModParams))
       end,
    }
 end

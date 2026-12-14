@@ -48,14 +48,27 @@ api = {
         util = { getEntityName = function() return "Zigzag" end },
         system = { streetConnectorSystem = { getConstructionEntityForStation = function() return 3 end } },
     },
-    gui = { react = { detail = { makeRecipeId = function(name)
-        recipeNames[#recipeNames + 1] = name
-        return #recipeNames
-    end } } },
+    gui = {
+        genericRep = { find = function(name) return name end, get = function() return { data = {} } end },
+        react = { detail = { makeRecipeId = function(name)
+            recipeNames[#recipeNames + 1] = name
+            return #recipeNames
+        end } },
+    },
     res = { genericRep = {} },
 }
 dependencies["/scripts/util.tl"] = loadModule(nativeDirectory .. "/util.lua")
 local react = loadModule(nativeDirectory .. "/react.lua")
+local function stateCell(value)
+    return {
+        get = function() return value end,
+        old = function() return value end,
+        set = function(_self, replacement) value = replacement end,
+    }
+end
+react.useState, react.useRef, react.useNodeRef = stateCell, stateCell, stateCell
+react.onStep, react.onDragAndDrop, react.setStyleClasses, react.useInputAction = noop, noop, noop, noop
+react.iaHandlerExtended = function(handler) return handler end
 local builtin = { type = { Orientation = { Vertical = "Vertical" } }, BoxLayout = function(params) return params end }
 dependencies["::/gui/main/react.lua"] = react
 dependencies["/gui/main/react.lua"] = react
@@ -122,6 +135,7 @@ local tableUtil = { shallowCopy = function(value)
     return copy
 end }
 dependencies["::/scripts/table_util.tl"] = tableUtil
+dependencies["/scripts/table_util.tl"] = tableUtil
 dependencies["/gui/main/engine_react_util.tl"] = dependencies["::/gui/main/engine_react_util.tl"]
 dependencies["/gui/entity_window/station_group/station_group_eow.script.tl"] = stationWindow
 dependencies["/gui/main/gui_react_util.tl"] = { makeHorizontalSpacer = function() return {} end }
@@ -133,6 +147,7 @@ for _, path in ipairs({
     "/gui/main/cargo_util.tl", "/gui/main/color_util.tl", "/gui/entity_window/entity_window_hud.tl",
     "/gui/entity_window/eow_extension_util.tl", "/gui/hud/hud_react_util.tl", "/scripts/lang_util.tl",
     "/gui/line_vehicle_mgmt/line_util.tl", "/gui/main/selector_react_util.tl",
+    "::/gui/construction/construction_util.tl",
 }) do dependencies[path] = {} end
 builtin.type.Orientation.Horizontal = "Horizontal"
 builtin.type.ImageViewScaling = { AutoFit = "AutoFit" }
@@ -146,6 +161,7 @@ local titleContext = {
     getCurrentRecipeName = function(self) return self.name end,
     setResult = function(self, result) self.result = result end,
     makeNodeWithProps = function(_self, id, _key, props) return { id = id, props = props } end,
+    makeNodeRef = function(_self, node) return node end,
 }
 local function renderNative(id, props)
     titleContext.name = recipeNames[id]
@@ -180,10 +196,13 @@ api.res.cargoClassRep = {
     end,
 }
 api.util = { formatLength = function(length) return length .. " m" end }
-local missingClass = { terminalIndex = 1, displayNumber = 2, isPassengerTerminal = false, isCargoTerminal = true }
+local missingClass = { terminalIndex = 1, terminalIndex0 = 1, displayNumber = 2,
+    isPassengerTerminal = false, isCargoTerminal = true }
 local ok, message = pcall(renderNative, titleId, { props = { missingClass } })
-assert(not ok and tostring(message):find("cargo class must be a string", 1, true),
-    "native non-loading cargo terminal reproduces the reported crash")
+local nativeHandlesMissingClass = ok
+assert((ok and message.children[2].text == "All Cargo Types")
+    or (not ok and tostring(message):find("cargo class must be a string", 1, true)),
+    "native non-loading cargo titles either render correctly or reproduce the legacy crash")
 assert(windowConfig.type == "react-replacement-config", "title fix uses the GUI bootstrap")
 dependencies["/gui/main/game.tl"] = { defaultElem = {} }
 local bootstrapEnv = setmetatable({ require = ug_require }, { __index = _G })
@@ -238,6 +257,16 @@ for _, arguments in ipairs({ {}, { props = false }, { props = {} }, { props = { 
     renderForeign(collisionId, arguments)
 end
 renderForeign(collisionId, nil)
+for _, stationStates in ipairs({
+    { 42 },
+    { { false, {} } },
+    { { 2, false } },
+    { { 2, { 42 } } },
+    { { 2, { {} } } },
+    { { 2, { { terminalLineStops = false } } } },
+}) do
+    renderForeign(collisionId, { props = { { stateParams = { station2TerminalStates = stationStates } } } })
+end
 local owners = { [2] = 3, [6] = 7 }
 components[7] = { CONSTRUCTION = { fileName = "other_mod::/station.con" } }
 api.engine.system.streetConnectorSystem.getConstructionEntityForStation = function(entity) return owners[entity] end
@@ -252,7 +281,7 @@ api.res.constructionRep = { findAndGet = function(name)
     return { entityWindowScript = { fileName = assert(descriptions[name], name) } }
 end }
 local function terminalState(params)
-    return { terminalIndex = params.terminalIndex, displayNumber = params.displayNumber,
+    return { terminalIndex = params.terminalIndex, terminalIndex0 = params.terminalIndex, displayNumber = params.displayNumber,
         terminalLineStops = params, terminalLineStopsCount = 0 }
 end
 local function renderTerminals(stations)
@@ -261,6 +290,11 @@ local function renderTerminals(stations)
     local result = renderNative(terminalsId, props)
     assert(observedProps.style == props.style and observedProps.metadata == props.metadata
         and observedProps.props[2] == props.props[2], "native renderer metadata and extra arguments are preserved")
+    if recipeIds.TerminalCard then
+        for index, card in ipairs(result.children) do
+            result.children[index] = renderNative(recipeIds.TerminalCard, card.props).children[1]
+        end
+    end
     return result.children, props
 end
 local function renderTitle(bar)
@@ -308,7 +342,7 @@ for _, class in ipairs({ "UNIVERSAL", "GOODS", "MODDED" }) do
 end
 assert(#loggedWarnings == 1, "specialised titles do not emit compatibility warnings")
 ok, message = pcall(checkTitle, {
-    terminalIndex = 1, isPassengerTerminal = false, cargoClass = false,
+    terminalIndex = 1, isPassengerTerminal = false, cargoClass = 42,
 }, "unused", 0)
 assert(not ok and tostring(message):find("cargo class must be a string", 1, true),
     "invalid cargo class types still fail explicitly")
@@ -329,7 +363,9 @@ assert(resourceReads - readsBefore == 4, "construction identity is checked once 
 assert(renderTitle(cards[2].extraChildrenPermanent[1]).children[2].text == "All Cargo Types",
     "Zigzag terminals in mixed groups render normally")
 ok, message = pcall(renderTitle, cards[1].extraChildrenPermanent[1])
-assert(not ok and tostring(message):find("cargo class must be a string", 1, true),
+assert(ok == nativeHandlesMissingClass
+    and ((ok and message.children[2].text == "All Cargo Types")
+        or (not ok and tostring(message):find("cargo class must be a string", 1, true))),
     "another mod's terminal behaviour is left to its own renderer")
 assert(#loggedWarnings == 1, "compatibility diagnostics are not repeated for grouped stations")
 local groupedCards = renderTerminals({

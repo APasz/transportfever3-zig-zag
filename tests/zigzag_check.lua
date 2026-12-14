@@ -11,6 +11,11 @@ local function assertEqual(actual, expected, context)
     end
 end
 
+local function assertErrorContains(callback, expected, context)
+    local ok, message = pcall(callback)
+    assert(not ok and tostring(message):find(expected, 1, true), context .. ": " .. tostring(message))
+end
+
 local function assertSameResult(actual, expected, context)
     if type(expected) ~= "table" then
         assertEqual(actual, expected, context)
@@ -386,6 +391,14 @@ local gameApi = {
         },
     },
     res = {
+        getBaseConfig = function()
+            return {
+                costs = {
+                    infrastructureCostScale = activeInfrastructureCostScale,
+                    infrastructureMaintenanceScale = activeInfrastructureMaintenanceScale,
+                },
+            }
+        end,
         streetTemplateRep = {
             find = function(resourceName)
                 return templateIds[resourceName] or -1
@@ -2033,7 +2046,7 @@ assertEqual(assert(loadfile("content/zigzag/logging_config.lua"))(), false, "pro
 assertEqual(type(modScript.postRunFn), "function", "cost configuration post-run callback")
 assertEqual(modScript.runFn, nil, "cost configuration needs loaded resources")
 
-local function runModScript(allModParams, infrastructureCostScale, infrastructureMaintenanceScale, updateScriptWrapper, templateScriptWrapper)
+local function runModScript(allModParams, infrastructureCostScale, infrastructureMaintenanceScale, updateScriptWrapper, templateScriptWrapper, initVersion)
     activeInfrastructureCostScale = infrastructureCostScale or 1
     activeInfrastructureMaintenanceScale = infrastructureMaintenanceScale or 1
     configuredConstruction = loadData("content/stations/rail/zigzag/zigzag.con.lua")
@@ -2058,16 +2071,11 @@ local function runModScript(allModParams, infrastructureCostScale, infrastructur
         configuredTemplate.params[index] = native
     end
     loggedMessages = {}
-    local baseConfig = nil
-    if infrastructureCostScale ~= nil or infrastructureMaintenanceScale ~= nil then
-        baseConfig = {
-            costs = {
-                infrastructureCostScale = activeInfrastructureCostScale,
-                infrastructureMaintenanceScale = activeInfrastructureMaintenanceScale,
-            },
-        }
+    if initVersion == nil then
+        modScript.postRunFn({}, {}, allModParams)
+    else
+        modScript.postRunFn({}, {}, allModParams, initVersion)
     end
-    modScript.postRunFn({}, {}, allModParams, baseConfig)
     configuredBuilders[configuredConstruction] = configuredTemplate
     configuredBuilders[configuredSingleBayConstruction] = configuredTemplate
     return configuredConstruction
@@ -2091,6 +2099,21 @@ assertEqual(incompleteTrackProfile.perModule.construction, 50000, "an incomplete
 assertEqual(defaultCostParams.trackCostProfiles["zero_cost.track"].perModule, nil, "missing generated-module cost is left for the logged fallback")
 assertEqual(defaultCostParams.trackCostProfiles["malformed_module.track"].perModule, nil, "incomplete generated-module costs are ignored")
 assertEqual(#defaultCostParams.platformCostProfiles, 0, "module mode does not capture unused platform costs")
+
+do
+    for modeIndex = 1, 4 do
+        local modParams = { [currentModId] = { apasz_zigzag_costs_enabled = modeIndex } }
+        local stableConstruction = runModScript(modParams, 1.5, 2)
+        local stableParams = stableConstruction.updateScript.params
+        local stableAttributes = configuredBuilders[stableConstruction].description.attributes
+        for _, initVersion in ipairs({ 0, 1, 42 }) do
+            local versionedConstruction = runModScript(modParams, 1.5, 2, nil, nil, initVersion)
+            local context = "post-run savegame version " .. initVersion .. " in cost mode " .. modeIndex
+            assertSameResult(versionedConstruction.updateScript.params, stableParams, context .. " capture")
+            assertSameResult(configuredBuilders[versionedConstruction].description.attributes, stableAttributes, context .. " menu costs")
+        end
+    end
+end
 
 local wrappedCostConstruction = runModScript(
     {
@@ -2154,6 +2177,56 @@ assertEqual(
     true,
     "removed update script produces a compatibility error"
 )
+
+do
+    for _, target in ipairs({
+        { name = "construction update script", wrapperIndex = 1, field = "updateScript" },
+        { name = "construction template script", wrapperIndex = 2, field = "createTemplateScript" },
+    }) do
+        for _, fixture in ipairs({ {}, { value = false }, { value = 42 }, { value = "script" }, { value = {} } }) do
+            local wrappers = { function() end, function() end }
+            wrappers[target.wrapperIndex] = function(candidate) candidate[target.field] = fixture.value end
+            assertErrorContains(function()
+                runModScript(nil, nil, nil, wrappers[1], wrappers[2])
+            end, target.name, "invalid script references have a contextual compatibility error")
+        end
+    end
+    for _, value in ipairs({ false, 42, "params" }) do
+        assertErrorContains(function()
+            runModScript(value)
+        end, "mod parameters must be a table", "invalid parameter maps fail explicitly")
+        assertErrorContains(function()
+            runModScript({ [currentModId] = value })
+        end, "Zigzag mod parameters must be a table", "invalid per-mod parameter maps fail explicitly")
+    end
+    for _, key in ipairs({ "apasz_zigzag_costs_enabled", "apasz_zigzag_storage_bay_layout" }) do
+        for _, value in ipairs({ false, true, "2", {}, 1.5, math.huge, 0 / 0 }) do
+            assertErrorContains(function()
+                runModScript({ [currentModId] = { [key] = value } })
+            end, "invalid mod parameter " .. key, "parameter indices require integers")
+        end
+    end
+end
+
+do
+    local originalGet = gameApi.res.moduleRep.get
+    local trackModuleName = "::/trainstation_malformed_module.track"
+    local storageModuleName = require("apasz_zigzag::/zigzag/cargo_storage.lua").profiles[1].moduleName
+    for _, fixture in ipairs({ {}, { metadata = false }, { metadata = 42 }, { metadata = "costs" } }) do
+        gameApi.res.moduleRep.get = function(name)
+            return name == trackModuleName and fixture or originalGet(name)
+        end
+        local configured = runModScript(nil)
+        assertEqual(configured.updateScript.params.trackCostProfiles["malformed_module.track"].perModule, nil,
+            "invalid optional module metadata preserves the zero-cost fallback")
+        gameApi.res.moduleRep.get = function(name)
+            return name == storageModuleName and fixture or originalGet(name)
+        end
+        assertErrorContains(function() runModScript(nil) end,
+            storageModuleName .. " has no valid cost metadata", "required module metadata fails explicitly")
+    end
+    gameApi.res.moduleRep.get = originalGet
+end
 
 local defaultAttributes = configuredBuilders[defaultCostConstruction].description.attributes
 assertEqual(defaultAttributes.cost[1], 0, "module-mode menu includes zero-price fallback")

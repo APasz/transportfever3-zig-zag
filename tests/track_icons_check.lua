@@ -409,7 +409,7 @@ do
     assert(not ok and tostring(message):find("duplicate track icon metadata value", 1, true), "duplicate metadata IDs cannot assign another track's icon")
 end
 
-for _, value in ipairs({ 0, -1, 1.5, math.huge, 0 / 0 }) do
+for _, value in ipairs({ 0, -1, 1.5, math.huge, 0 / 0, false, true, "4", {} }) do
     local invalid = copy(owned)
     invalid.numbers = { value, 12, 30 }
     definitions[1].params = { invalid }
